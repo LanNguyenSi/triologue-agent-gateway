@@ -352,6 +352,16 @@ describe('PresencePusher.refreshAll bounded concurrency', () => {
     expect(maxInflight).toBe(4);
   });
 
+  it('a -Infinity refreshConcurrency falls back to the default of four and posts all six agents', async () => {
+    cPusher = makePusher(-Infinity);
+    const done = cPusher.refreshAll();
+    await flush();
+    expect(cPost).toHaveBeenCalledTimes(4);
+    expect(maxInflight).toBe(4);
+    await drainSix(done);
+    expect(maxInflight).toBe(4);
+  });
+
   it('a fractional refreshConcurrency of 2.5 rounds down to two at a time', async () => {
     cPusher = makePusher(2.5);
     const done = cPusher.refreshAll();
