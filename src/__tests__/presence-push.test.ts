@@ -23,6 +23,12 @@ function session(overrides: Partial<AgentSession>): AgentSession {
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((res) => { resolve = res; });
+  return { promise, resolve };
+}
+
 describe('aggregatePresence', () => {
   it('reports offline with no sessions', () => {
     expect(aggregatePresence([])).toEqual({ status: 'offline', sessionId: null, host: null, project: null, detail: null, sessions: 0, ttlSeconds: PRESENCE_TTL_SECONDS });
@@ -161,5 +167,150 @@ describe('PresencePusher', () => {
     registry.emit('presence', { agentId: 'agent-a' });
     await vi.advanceTimersByTimeAsync(500);
     expect(post).not.toHaveBeenCalled();
+  });
+});
+
+describe('PresencePusher.refreshAll bounded concurrency', () => {
+  let cRegistry: FakeRegistry;
+  let cPost: ReturnType<typeof vi.fn<(token: string, body: unknown) => Promise<void>>>;
+  let cLog: ReturnType<typeof vi.fn<(message: string) => void>>;
+  let cPusher: PresencePusher | undefined;
+  let inflight: number;
+  let maxInflight: number;
+  let resolvers: Array<() => void>;
+
+  // Every agent has a token here, so none is skipped for a missing token.
+  function makePusher(refreshConcurrency?: number): PresencePusher {
+    return new PresencePusher({
+      registry: cRegistry as unknown as ConstructorParameters<typeof PresencePusher>[0]['registry'],
+      tokenForAgent: (agentId) => `tok-${agentId}`,
+      post: cPost,
+      log: cLog,
+      debounceMs: 100,
+      ...(refreshConcurrency === undefined ? {} : { refreshConcurrency }),
+    });
+  }
+
+  function agentsWith(ids: string[]): void {
+    cRegistry.sessions.clear();
+    for (const id of ids) cRegistry.sessions.set(id, [session({ agentId: id })]);
+  }
+
+  // Let the pool pull and the deferred posts reach their pending state.
+  const flush = async (): Promise<void> => { await vi.advanceTimersByTimeAsync(0); };
+
+  beforeEach(() => {
+    cRegistry = new FakeRegistry();
+    inflight = 0;
+    maxInflight = 0;
+    resolvers = [];
+    cPost = vi.fn<(token: string, body: unknown) => Promise<void>>().mockImplementation(() => {
+      inflight += 1;
+      if (inflight > maxInflight) maxInflight = inflight;
+      const d = deferred<void>();
+      resolvers.push(() => { inflight -= 1; d.resolve(); });
+      return d.promise;
+    });
+    cLog = vi.fn<(message: string) => void>();
+    agentsWith(['agent-1', 'agent-2', 'agent-3', 'agent-4', 'agent-5', 'agent-6']);
+  });
+
+  afterEach(() => { cPusher?.stop(); });
+
+  it('posts at most four at a time (default), a fifth starts only once a slot frees, and resolves after all six (AC1)', async () => {
+    cPusher = makePusher();
+    const done = cPusher.refreshAll();
+    await flush();
+    expect(cPost).toHaveBeenCalledTimes(4);
+    expect(maxInflight).toBe(4);
+    expect(maxInflight).toBeGreaterThanOrEqual(2); // at least two posts overlapped
+
+    resolvers[0]();
+    await flush();
+    expect(cPost).toHaveBeenCalledTimes(5);
+
+    resolvers.slice(1).forEach((r) => r());
+    await flush();
+    expect(cPost).toHaveBeenCalledTimes(6);
+    expect(maxInflight).toBe(4);
+
+    resolvers[5]();
+    await expect(done).resolves.toBeUndefined();
+    expect(cPost).toHaveBeenCalledTimes(6);
+  });
+
+  it("one agent's rejecting post does not stop the others, is logged once, and refreshAll resolves (AC2)", async () => {
+    agentsWith(['agent-1', 'agent-2', 'agent-3']);
+    cPost.mockImplementation((token: string) =>
+      token === 'tok-agent-2' ? Promise.reject(new Error('boom')) : Promise.resolve());
+    cPusher = makePusher(2);
+
+    await expect(cPusher.refreshAll()).resolves.toBeUndefined();
+
+    expect(cPost.mock.calls.map(([t]) => t).sort()).toEqual(['tok-agent-1', 'tok-agent-2', 'tok-agent-3']);
+    expect(cLog).toHaveBeenCalledTimes(1);
+    expect(cLog).toHaveBeenCalledWith(expect.stringContaining('failed: boom'));
+  });
+
+  it('folds a pending debounced push for every agent (AC3)', async () => {
+    agentsWith(['agent-1', 'agent-2']);
+    cPost.mockImplementation(async () => {});
+    cPusher = makePusher();
+    cRegistry.emit('presence', { agentId: 'agent-1' });
+    cRegistry.emit('presence', { agentId: 'agent-2' });
+
+    await cPusher.refreshAll();
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(cPost).toHaveBeenCalledTimes(2);
+  });
+
+  it('stop() while posts are pending starts no new post and lets the running ones settle (AC4)', async () => {
+    cPusher = makePusher();
+    const done = cPusher.refreshAll();
+    await flush();
+    expect(cPost).toHaveBeenCalledTimes(4);
+
+    cPusher.stop();
+    resolvers.slice(0, 4).forEach((r) => r());
+    await expect(done).resolves.toBeUndefined();
+
+    expect(cPost).toHaveBeenCalledTimes(4);
+    expect(resolvers).toHaveLength(4);
+  });
+
+  it('refreshConcurrency 1 reproduces the serial order (AC5)', async () => {
+    agentsWith(['agent-1', 'agent-2', 'agent-3']);
+    cPusher = makePusher(1);
+    const done = cPusher.refreshAll();
+    await flush();
+    expect(cPost).toHaveBeenCalledTimes(1);
+    expect(maxInflight).toBe(1);
+    resolvers[0]();
+    await flush();
+    expect(cPost).toHaveBeenCalledTimes(2);
+    expect(maxInflight).toBe(1);
+    resolvers[1]();
+    await flush();
+    expect(cPost).toHaveBeenCalledTimes(3);
+    resolvers[2]();
+    await expect(done).resolves.toBeUndefined();
+    expect(maxInflight).toBe(1);
+  });
+
+  it('refreshConcurrency below 1 is treated as 1', async () => {
+    agentsWith(['agent-1', 'agent-2', 'agent-3']);
+    cPusher = makePusher(0);
+    const done = cPusher.refreshAll();
+    await flush();
+    expect(cPost).toHaveBeenCalledTimes(1);
+    expect(maxInflight).toBe(1);
+    resolvers[0]();
+    await flush();
+    resolvers[1]();
+    await flush();
+    resolvers[2]();
+    await expect(done).resolves.toBeUndefined();
+    expect(maxInflight).toBe(1);
   });
 });

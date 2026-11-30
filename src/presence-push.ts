@@ -29,6 +29,9 @@ export interface PresenceBody {
 export const PRESENCE_TTL_SECONDS = 120;
 export const PRESENCE_DEBOUNCE_MS = 500;
 
+/** How many agents `refreshAll` posts at a time; the sweep's bound on a slow Triologue. */
+export const PRESENCE_REFRESH_CONCURRENCY = 4;
+
 const RANK: Record<SessionStatus, number> = { online: 1, working: 2, error: 3, waiting_approval: 4 };
 
 /** The one status Triologue shows for an agent with these live sessions. */
@@ -57,6 +60,8 @@ export interface PresencePusherDeps {
   /** Perform the HTTP call; rejects on failure. */
   post: (token: string, body: PresenceBody) => Promise<void>;
   debounceMs?: number;
+  /** Agents `refreshAll` pushes at a time; defaults to `PRESENCE_REFRESH_CONCURRENCY`, values below 1 are treated as 1. */
+  refreshConcurrency?: number;
   log?: (message: string) => void;
 }
 
@@ -111,17 +116,38 @@ export class PresencePusher {
   /**
    * Re-push every agent that has or had sessions, keeping Triologue's TTL
    * alive. A push pending in the debounce window is folded into this one.
+   *
+   * The per-agent work (fold a pending debounce, then push) runs through a
+   * worker pool: at most `refreshConcurrency` pushes await at once, started
+   * in registry order, so a sweep against a slow Triologue takes about
+   * ceil(agents / refreshConcurrency) slow posts instead of one per agent,
+   * and one slow or failing agent does not hold up the rest. The call
+   * resolves once every agent's push has settled and never rejects. A
+   * `stop()` during the run lets the in-flight pushes finish and starts no
+   * new ones.
    */
   async refreshAll(): Promise<void> {
     if (this.stopped) return;
-    for (const agentId of await this.deps.registry.agents()) {
-      const pending = this.timers.get(agentId);
-      if (pending) {
-        clearTimeout(pending);
-        this.timers.delete(agentId);
+    const agents = await this.deps.registry.agents();
+    const limit = Math.max(1, this.deps.refreshConcurrency ?? PRESENCE_REFRESH_CONCURRENCY);
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        if (this.stopped) return;
+        const i = next++;
+        if (i >= agents.length) return;
+        const pending = this.timers.get(agents[i]);
+        if (pending) {
+          clearTimeout(pending);
+          this.timers.delete(agents[i]);
+        }
+        await this.push(agents[i]);
       }
-      await this.push(agentId);
-    }
+    };
+    const workers: Promise<void>[] = [];
+    const workerCount = Math.min(limit, agents.length);
+    for (let w = 0; w < workerCount; w++) workers.push(worker());
+    await Promise.all(workers);
   }
 
   stop(): void {
