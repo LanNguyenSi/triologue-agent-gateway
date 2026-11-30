@@ -273,6 +273,12 @@ describe('PresencePusher.refreshAll bounded concurrency', () => {
 
     cPusher.stop();
     resolvers.slice(0, 4).forEach((r) => r());
+    await flush();
+    // MUTATION GUARD: without the stopped check in the worker the pool
+    // starts the remaining agents here and this count fails.
+    expect(cPost).toHaveBeenCalledTimes(4);
+    // Whatever the pool started after the stop, settle it so done resolves either way.
+    for (const r of resolvers.slice(4)) r();
     await expect(done).resolves.toBeUndefined();
 
     expect(cPost).toHaveBeenCalledTimes(4);
@@ -311,6 +317,68 @@ describe('PresencePusher.refreshAll bounded concurrency', () => {
     await flush();
     resolvers[2]();
     await expect(done).resolves.toBeUndefined();
+    expect(maxInflight).toBe(1);
+  });
+
+  // Resolve the deferred posts until refreshAll settles; a pool that stalls
+  // or over-subscribes fails here on an assertion, not on the timeout.
+  async function drainSix(done: Promise<void>): Promise<void> {
+    for (let i = 0; i < 6; i++) {
+      expect(resolvers.length).toBeGreaterThan(i);
+      resolvers[i]();
+      await flush();
+    }
+    await expect(done).resolves.toBeUndefined();
+    expect(cPost).toHaveBeenCalledTimes(6);
+  }
+
+  it('a NaN refreshConcurrency falls back to the default of four and posts all six agents', async () => {
+    cPusher = makePusher(NaN);
+    const done = cPusher.refreshAll();
+    await flush();
+    expect(cPost).toHaveBeenCalledTimes(4);
+    expect(maxInflight).toBe(4);
+    await drainSix(done);
+    expect(maxInflight).toBe(4);
+  });
+
+  it('an Infinity refreshConcurrency falls back to the default of four and posts all six agents', async () => {
+    cPusher = makePusher(Infinity);
+    const done = cPusher.refreshAll();
+    await flush();
+    expect(cPost).toHaveBeenCalledTimes(4);
+    expect(maxInflight).toBe(4);
+    await drainSix(done);
+    expect(maxInflight).toBe(4);
+  });
+
+  it('a fractional refreshConcurrency of 2.5 rounds down to two at a time', async () => {
+    cPusher = makePusher(2.5);
+    const done = cPusher.refreshAll();
+    await flush();
+    expect(cPost).toHaveBeenCalledTimes(2);
+    expect(maxInflight).toBe(2);
+    await drainSix(done);
+    expect(maxInflight).toBe(2);
+  });
+
+  it('a fractional refreshConcurrency of 0.5 is raised to one', async () => {
+    cPusher = makePusher(0.5);
+    const done = cPusher.refreshAll();
+    await flush();
+    expect(cPost).toHaveBeenCalledTimes(1);
+    expect(maxInflight).toBe(1);
+    await drainSix(done);
+    expect(maxInflight).toBe(1);
+  });
+
+  it('a negative refreshConcurrency of -3 is raised to one', async () => {
+    cPusher = makePusher(-3);
+    const done = cPusher.refreshAll();
+    await flush();
+    expect(cPost).toHaveBeenCalledTimes(1);
+    expect(maxInflight).toBe(1);
+    await drainSix(done);
     expect(maxInflight).toBe(1);
   });
 });

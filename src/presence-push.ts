@@ -53,6 +53,16 @@ export function aggregatePresence(sessions: AgentSession[]): PresenceBody {
   };
 }
 
+/**
+ * The worker count `refreshAll` runs: `undefined` gives `PRESENCE_REFRESH_CONCURRENCY`,
+ * a non-finite value (`NaN`, `Infinity`, `-Infinity`) falls back to it, and a
+ * finite number is rounded down and raised to at least 1.
+ */
+function normaliseRefreshConcurrency(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return PRESENCE_REFRESH_CONCURRENCY;
+  return Math.max(1, Math.floor(value));
+}
+
 export interface PresencePusherDeps {
   registry: SessionRegistry;
   /** The agent's current bearer token, null when the agent is unknown. */
@@ -60,7 +70,7 @@ export interface PresencePusherDeps {
   /** Perform the HTTP call; rejects on failure. */
   post: (token: string, body: PresenceBody) => Promise<void>;
   debounceMs?: number;
-  /** Agents `refreshAll` pushes at a time; defaults to `PRESENCE_REFRESH_CONCURRENCY`, values below 1 are treated as 1. */
+  /** Agents `refreshAll` pushes at a time; defaults to `PRESENCE_REFRESH_CONCURRENCY`: fractions round down, values below 1 are 1, a non-finite value uses the default. */
   refreshConcurrency?: number;
   log?: (message: string) => void;
 }
@@ -129,7 +139,7 @@ export class PresencePusher {
   async refreshAll(): Promise<void> {
     if (this.stopped) return;
     const agents = await this.deps.registry.agents();
-    const limit = Math.max(1, this.deps.refreshConcurrency ?? PRESENCE_REFRESH_CONCURRENCY);
+    const limit = normaliseRefreshConcurrency(this.deps.refreshConcurrency);
     let next = 0;
     const worker = async (): Promise<void> => {
       for (;;) {

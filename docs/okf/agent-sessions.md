@@ -122,7 +122,7 @@ TTL stays alive (a sweep pushes at most `PRESENCE_REFRESH_CONCURRENCY`, four,
 agents at a time, so one slow Triologue does not serialize the whole fleet),
 and sends `offline` once when the last session is gone
 (`src/presence-push.ts:38#"export function aggregatePresence(sessions: AgentSession[]): PresenceBody {"`,
-`src/presence-push.ts:163#"if (body.status === 'offline' && this.lastStatus.get(agentId) === 'offline') return;"`,
+`src/presence-push.ts:173#"if (body.status === 'offline' && this.lastStatus.get(agentId) === 'offline') return;"`,
 `src/index.ts:752#"return presencePusher.refreshAll();"`). A failed push is logged
 and the next event or refresh tries again; the pusher never throws into
 the registry. The token comes from the agent index
