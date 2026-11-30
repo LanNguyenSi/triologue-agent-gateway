@@ -2,6 +2,7 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2026-11-30T17:41:19Z, re-stamped agent-sessions.md after the presence refresh normalisation (refreshConcurrency, stop test); claims re-verified
 - 2026-11-30T13:28:06Z, re-stamp after source changes (claims re-verified in the task reviews)
 - 2026-11-21T10:14:15Z, re-stamp after the agent room list stopped logging in per call (#107): `getAgentRooms` in `src/triologue-bridge.ts` now sends `GET /api/rooms` with the agent token as bearer and rejects with the HTTP status or network code, `src/index.ts` catches that at WebSocket `auth` and still sends `auth_ok` with an empty room list, `src/byoa-mcp.ts` drops the username argument. agent-sessions.md, agent-token-lifecycle-and-trust-boundary.md, message-delivery-routing.md and process-bootstrap-and-local-state.md re-verified: no claim names the room list or the per-call login, the change had already re-pointed the shifted citations, every anchor re-read at source, no claim changed; the four docs are re-stamped.
 - 2026-11-07T16:32:01Z, re-stamp after `/health` gained `version` (`src/index.ts`, `src/version.ts`) and the websocket upgrade tests. Anchors and claims re-verified against the change; `agent-token-lifecycle-and-trust-boundary.md` names the version field; citations re-pointed with `okf-kit repoint`.
