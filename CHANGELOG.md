@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - `getAgentRooms` no longer logs in (`POST /api/auth/login`) on every call. It fetches `GET /api/rooms` with the agent's own `byoa_` token as bearer, so WebSocket authentication and `list_rooms` no longer feed Triologue's AI login limiter and one failing agent cannot lock the other agents on the gateway IP out of login. Failures are now surfaced instead of swallowed: `list_rooms` answers with an error carrying the HTTP status or network error code, and WebSocket authentication still sends `auth_ok` with an empty room list and logs one line with the agent username and status (never the token). No Triologue change is needed; the bearer path exists there already.
+- The presence sweep (`refreshAll`) no longer awaits one agent's push after another. A gateway with many agents against a slow Triologue took up to one request timeout per agent per sweep; the sweep now pushes at most `PRESENCE_REFRESH_CONCURRENCY` (four, overridable with the `refreshConcurrency` dependency, values below 1 treated as 1) agents at a time in registry order, so a sweep takes about ceil(agents / 4) of the slowest post instead of the sum, and a slow or failing agent no longer holds up the rest. One failing agent is still logged once and the sweep never rejects; calling `stop()` mid-sweep lets the running pushes finish and starts no new ones. No call-site change; `src/index.ts` keeps its 5-second post timeout and the default.
 
 ## [0.7.0] - 2026-11-17
 

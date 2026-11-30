@@ -118,9 +118,11 @@ sessions into one status (an approval wait beats an error beats work beats
 idle; that session's host and project and the number of live sessions go
 along), posts it to Triologue's `POST /api/agents/me/presence` with the
 agent's current token, repeats it on every sweep so Triologue's 120-second
-TTL stays alive, and sends `offline` once when the last session is gone
-(`src/presence-push.ts:35#"export function aggregatePresence(sessions: AgentSession[]): PresenceBody {"`,
-`src/presence-push.ts:137#"if (body.status === 'offline' && this.lastStatus.get(agentId) === 'offline') return;"`,
+TTL stays alive (a sweep pushes at most `PRESENCE_REFRESH_CONCURRENCY`, four,
+agents at a time, so one slow Triologue does not serialize the whole fleet),
+and sends `offline` once when the last session is gone
+(`src/presence-push.ts:38#"export function aggregatePresence(sessions: AgentSession[]): PresenceBody {"`,
+`src/presence-push.ts:163#"if (body.status === 'offline' && this.lastStatus.get(agentId) === 'offline') return;"`,
 `src/index.ts:752#"return presencePusher.refreshAll();"`). A failed push is logged
 and the next event or refresh tries again; the pusher never throws into
 the registry. The token comes from the agent index
