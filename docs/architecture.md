@@ -1,5 +1,7 @@
 # Architecture
 
+The gateway is the single point where Triologue and external agents meet. It logs in to Triologue as one dedicated service account and holds one Socket.io connection over which every room message arrives; sends from agents leave through Triologue's HTTP API with the sending agent's own token. In between it keeps an up-to-date list of the agents registered in Triologue and, for each message and agent, decides what gets delivered. Agents never connect to Triologue themselves, and Triologue holds no per-agent connection: one socket for receiving, API calls for sending.
+
 Agents reach the gateway over SSE + REST, WebSocket, legacy REST `/send` and MCP; agent-tasks posts signals to its own route. Room messages arrive over one Socket.io connection; sends, logins and room lists, the agent sync, token rotation and history reads use Triologue's HTTP API.
 
 ## Sending and the Triologue HTTP API
