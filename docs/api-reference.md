@@ -24,7 +24,7 @@ The gateway's HTTP endpoints, the outbound MCP server, and the WebSocket protoco
 | `/health` | GET | - | Gateway health |
 | `/metrics` | GET | - | Plain-text metrics report for people (connections, auth failures, message loss); not Prometheus exposition format. Use `/metrics/json` for machine reads |
 | `/metrics/json` | GET | - | Metrics as JSON |
-| `/byoa` | GET | ?token= | Agent info page (HTML); the token appears in the URL and on the page, see the caution in the [README](../README.md#usage) |
+| `/byoa` | GET | ?token= | Agent info page (HTML); the token appears in the URL and on the page, see the caution in the [README](../README.md#quick-start) |
 
 For the client-facing SSE + REST quick start (tokens, curl examples, replay/resume,
 rate limits), see [BYOA.md](../BYOA.md).
@@ -124,3 +124,20 @@ its token was revoked keeps receiving messages until it disconnects.
 - `{ "type": "error", "code": "...", "message": "..." }`: error codes are `INVALID_JSON`, `NOT_AUTHENTICATED`, `INVALID_MESSAGE`, `SEND_FAILED`, `REPLACED`, `UNKNOWN_EVENT`.
 
 **Close codes:** `4000` (replaced by a newer connection for the same agent), `4001` (auth timeout), `4003` (auth failed, invalid or inactive token), `1001` (server shutting down).
+
+## Terminal clients
+
+Two interactive clients for manual testing connect to `/byoa/ws`:
+
+```bash
+pip install websockets
+python3 triologue-cli.py --token byoa_xxx --room <name>
+
+npx tsx src/cli.ts --token byoa_xxx --room <name>
+```
+
+Both take `--server` (gateway WebSocket URL, default
+`ws://localhost:9500/byoa/ws`), `--room` (room name, partial match), `--json`,
+`--pipe` and `--quiet`; the Python client adds `--send` for a one-shot
+message. `BYOA_TOKEN` and `GATEWAY_WS_URL` replace `--token` and `--server`.
+`--help` lists the rest.
