@@ -582,7 +582,7 @@ export class ChannelServer {
         },
         {
           name: 'disconnect_thread',
-          description: 'Remove a thread binding of this session; the thread no longer reaches it, and replies and permission prompts return to the bound room.',
+          description: 'Remove a thread binding of this session; the thread no longer reaches it. Replies and permission prompts then follow the reply rule: the top level of a bound room; in a thread-only room the only other bound thread, refused when several are bound; the top level when none is.',
           inputSchema: { type: 'object', properties: { thread_id: { type: 'string' } }, required: ['thread_id'] },
         },
         {
