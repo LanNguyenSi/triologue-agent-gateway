@@ -537,16 +537,15 @@ describe('thread bindings', () => {
     expect(a.gateway.sent.at(-1)).toMatchObject({ threadId: null });
   });
 
-  it('a permission prompt goes into the bound thread, and only a verdict from that thread counts', async () => {
-    const a = await machine()(['room-1']);
+  it('a permission prompt goes into the bound thread of a thread-only session, and only a verdict from that thread counts', async () => {
+    const a = await machine()();
+    await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-2' });
     await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
     await askPermission(a, 'abcde');
     expect(a.gateway.sent.at(-1)).toMatchObject({ roomId: 'room-1', threadId: 'th-1' });
     expect(a.gateway.sent.at(-1)!.content).toContain('yes abcde');
     expect((await tool(a, 'status')).body).toMatchObject({ permissionRoom: 'room-1', permissionThread: 'th-1' });
 
-    // The room is bound too, so its top-level "yes" is delivered as a verdict candidate, but the prompt was posted in the thread.
-    await fanOut([a], 'room-1', 'yes abcde');
     await pushThread(a, 'room-1', 'th-2', 'yes abcde');
     expect(a.verdicts).toEqual([]);
     expect(a.logs).toContainEqual(['info', 'verdict for abcde from another room or thread than the prompt ignored']);
@@ -732,10 +731,13 @@ describe('thread bindings', () => {
       expect(a.verdicts).toEqual([{ request_id: 'abcde', behavior: 'allow' }]);
     });
 
-    it('a prompt posted into a thread is not answered at the top level of its room, and the prompt stays open for its thread', async () => {
-      const a = await machine()(['room-1']);
+    it('a prompt posted into a thread is not answered at the top level of its room (bound afterwards), and the prompt stays open for its thread', async () => {
+      const a = await machine()();
       await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
       await askPermission(a, 'abcde');
+      expect(a.gateway.sent.at(-1)).toMatchObject({ roomId: 'room-1', threadId: 'th-1' });
+      // Binding the room afterwards delivers its top-level messages; the prompt stays in its thread.
+      await tool(a, 'connect_room', { room: 'backend' });
       await fanOut([a], 'room-1', 'yes abcde');
       expect(a.verdicts).toEqual([]);
       expect(a.logs).toContainEqual(['info', 'verdict for abcde from another room or thread than the prompt ignored']);
@@ -835,13 +837,13 @@ describe('thread bindings', () => {
       expect(lastSent(a)).toMatchObject({ roomId: 'room-2', threadId: null });
     });
 
-    it('after the last delivering thread is disconnected the room has no default; binding the room makes top level the default', async () => {
+    it('after the last delivering thread is disconnected the only other bound thread is the default; binding the room makes top level the default', async () => {
       const a = await machine()();
       await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
       await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-2' });
       await tool(a, 'disconnect_thread', { thread_id: 'th-2' });
       await tool(a, 'send_message', { room_id: 'room-1', text: 'a' });
-      expect(lastSent(a)).toMatchObject({ threadId: null });
+      expect(lastSent(a)).toMatchObject({ threadId: 'th-1' });
       await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-2' });
       await tool(a, 'send_message', { room_id: 'room-1', text: 'b' });
       expect(lastSent(a)).toMatchObject({ threadId: 'th-2' });
@@ -856,6 +858,199 @@ describe('thread bindings', () => {
       const send = tools.find((t) => t.name === 'send_message')!;
       expect(send.description).toContain('thread_id "" posts at the top level');
       expect(JSON.stringify(send.inputSchema)).toContain('(empty) posts at the top level');
+    });
+  });
+
+  describe('one rule for the reply default and the permission prompt', () => {
+    const lastSent = (s: Session) => s.gateway.sent.at(-1);
+    const addThread = (s: Session, id: string) => { s.gateway.threads.set(id, { id, title: `Thread ${id}`, roomId: 'room-1' }); };
+    const status = async (s: Session) => (await tool(s, 'status')).body;
+
+    describe('a reply without thread_id', () => {
+      it('a bound room without a bound thread: the top level', async () => {
+        const a = await machine()(['room-1']);
+        await tool(a, 'send_message', { room_id: 'room-1', text: 'a' });
+        expect(lastSent(a)).toMatchObject({ roomId: 'room-1', threadId: null });
+      });
+
+      it('a bound room with a bound thread: the top level, whichever thread spoke last', async () => {
+        const a = await machine()(['room-1']);
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await pushThread(a, 'room-1', 'th-1', 'in the thread');
+        await tool(a, 'send_message', { room_id: 'room-1', text: 'a' });
+        expect(lastSent(a)).toMatchObject({ roomId: 'room-1', threadId: null });
+      });
+
+      it('a thread-only room whose last thread is still bound: that thread, also when other threads are bound', async () => {
+        const a = await machine()();
+        addThread(a, 'th-3');
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-2' });
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-3' });
+        await pushThread(a, 'room-1', 'th-2', 'one');
+        await tool(a, 'send_message', { room_id: 'room-1', text: 'a' });
+        expect(lastSent(a)).toMatchObject({ threadId: 'th-2' });
+      });
+
+      it('a thread-only room whose last thread is unbound, with one other bound: that one', async () => {
+        const a = await machine()();
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-2' });
+        await pushThread(a, 'room-1', 'th-1', 'one');
+        await tool(a, 'disconnect_thread', { thread_id: 'th-1' });
+        expect((await tool(a, 'send_message', { room_id: 'room-1', text: 'a' })).body).toMatchObject({ ok: true, thread_id: 'th-2' });
+        expect(lastSent(a)).toMatchObject({ threadId: 'th-2' });
+      });
+
+      it('a thread-only room whose last thread is unbound, with two others bound: refused, naming both threads and thread_id; nothing is posted, and it is not counted as a gateway failure', async () => {
+        const a = await machine()();
+        addThread(a, 'th-3');
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-2' });
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-3' });
+        await tool(a, 'disconnect_thread', { thread_id: 'th-3' });
+        const refused = await tool(a, 'send_message', { room_id: 'room-1', text: 'a' });
+        expect(refused.isError).toBe(true);
+        expect(refused.text).toContain('th-1');
+        expect(refused.text).toContain('th-2');
+        expect(refused.text).toContain('thread_id');
+        expect(a.gateway.sent).toEqual([]);
+        expect((await status(a)).sendFailures).toMatchObject({ failures: 0, last: null });
+        // A message of one of them settles the default again.
+        await pushThread(a, 'room-1', 'th-2', 'one');
+        expect((await tool(a, 'send_message', { room_id: 'room-1', text: 'b' })).body).toMatchObject({ ok: true, thread_id: 'th-2' });
+      });
+
+      it('no bound thread of the room and the room not bound: the top level, also after its last thread was unbound', async () => {
+        const a = await machine()();
+        await tool(a, 'send_message', { room_id: 'room-1', text: 'never bound' });
+        expect(lastSent(a)).toMatchObject({ roomId: 'room-1', threadId: null });
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await tool(a, 'disconnect_thread', { thread_id: 'th-1' });
+        await tool(a, 'send_message', { room_id: 'room-1', text: 'unbound again' });
+        expect(lastSent(a)).toMatchObject({ roomId: 'room-1', threadId: null });
+      });
+
+      it('an explicit thread_id wins in every state: a bound thread, an unbound one, and "" (also where the reply would be refused)', async () => {
+        const a = await machine()();
+        addThread(a, 'th-3');
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-2' });
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-3' });
+        await tool(a, 'disconnect_thread', { thread_id: 'th-3' });
+        await tool(a, 'send_message', { room_id: 'room-1', text: 'a', thread_id: 'th-1' });
+        expect(lastSent(a)).toMatchObject({ threadId: 'th-1' });
+        await tool(a, 'send_message', { room_id: 'room-1', text: 'b', thread_id: 'th-3' });
+        expect(lastSent(a)).toMatchObject({ threadId: 'th-3' });
+        await tool(a, 'send_message', { room_id: 'room-1', text: 'c', thread_id: '' });
+        expect(lastSent(a)).toMatchObject({ threadId: null });
+      });
+    });
+
+    describe('a permission prompt', () => {
+      /** The prompt went to `target`, `status` says so, and a verdict from each place in `answerFrom` is accepted (a fresh prompt each). */
+      const expectPromptAt = async (s: Session, target: { room: string; threadId: string | null }, answerFrom: Array<string | null>) => {
+        const ids = ['abcde', 'fghij', 'npqrs'];
+        await askPermission(s, ids[0]!);
+        expect(s.gateway.sent.at(-1)).toMatchObject({ roomId: target.room, threadId: target.threadId });
+        expect(await status(s)).toMatchObject({ permissionRoom: target.room, permissionThread: target.threadId });
+        for (const [i, from] of answerFrom.entries()) {
+          const id = ids[i]!;
+          if (i > 0) await askPermission(s, id);
+          if (from === null) await fanOut([s], target.room, `yes ${id}`);
+          else await pushThread(s, target.room, from, `yes ${id}`);
+          expect(s.verdicts.at(-1)).toEqual({ request_id: id, behavior: 'allow' });
+        }
+        expect(s.verdicts).toHaveLength(answerFrom.length);
+      };
+
+      it('only a room bound: the top level of the room', async () => {
+        const a = await machine()(['room-1']);
+        await expectPromptAt(a, { room: 'room-1', threadId: null }, [null]);
+      });
+
+      it('only a thread bound: that thread', async () => {
+        const a = await machine()();
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await expectPromptAt(a, { room: 'room-1', threadId: 'th-1' }, ['th-1']);
+      });
+
+      it('a room and a thread of it bound, the last message from the thread: the top level, answered from the thread and from the top level', async () => {
+        const a = await machine()(['room-1']);
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await pushThread(a, 'room-1', 'th-1', 'in the thread');
+        await expectPromptAt(a, { room: 'room-1', threadId: null }, ['th-1', null]);
+      });
+
+      it('a room and a thread of it bound, the last message from the top level: the top level', async () => {
+        const a = await machine()(['room-1']);
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await fanOut([a], 'room-1', 'in the room');
+        await expectPromptAt(a, { room: 'room-1', threadId: null }, [null, 'th-1']);
+      });
+
+      it('after connect_thread in a bound room: the top level, as a reply would go', async () => {
+        const a = await machine()(['room-1']);
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await expectPromptAt(a, { room: 'room-1', threadId: null }, [null]);
+        await tool(a, 'send_message', { room_id: 'room-1', text: 'a' });
+        expect(lastSent(a)).toMatchObject({ threadId: null });
+      });
+
+      it('after connect_thread in another room than the bound one: that thread, as a reply would go', async () => {
+        const a = await machine()(['room-2']);
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await expectPromptAt(a, { room: 'room-1', threadId: 'th-1' }, ['th-1']);
+      });
+
+      it('after disconnect_thread of the active thread in a bound room: the top level', async () => {
+        const a = await machine()(['room-1']);
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await tool(a, 'disconnect_thread', { thread_id: 'th-1' });
+        await expectPromptAt(a, { room: 'room-1', threadId: null }, [null]);
+      });
+
+      it('after disconnect_thread of the active thread of a thread-only room, with one other bound: that one', async () => {
+        const a = await machine()();
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-2' });
+        await tool(a, 'disconnect_thread', { thread_id: 'th-2' });
+        await expectPromptAt(a, { room: 'room-1', threadId: 'th-1' }, ['th-1']);
+      });
+
+      it('where a reply would be refused (several threads bound, the last one gone): the first bound thread, which answers it', async () => {
+        const a = await machine()();
+        addThread(a, 'th-3');
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-2' });
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-3' });
+        await tool(a, 'disconnect_thread', { thread_id: 'th-3' });
+        expect((await tool(a, 'send_message', { room_id: 'room-1', text: 'a' })).isError).toBe(true);
+        await expectPromptAt(a, { room: 'room-1', threadId: 'th-1' }, ['th-1']);
+      });
+
+      it('an active room that is neither bound nor has a bound thread left: the first bound room', async () => {
+        const a = await machine()(['room-2']);
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await tool(a, 'disconnect_thread', { thread_id: 'th-1' });
+        expect((await status(a)).activeRoom).toBe('room-1');
+        await expectPromptAt(a, { room: 'room-2', threadId: null }, [null]);
+      });
+
+      it('a room bound after a thread moves the prompt to the room, and so does the reply', async () => {
+        const a = await machine()();
+        await tool(a, 'connect_thread', { room: 'backend', thread_id: 'th-1' });
+        await tool(a, 'connect_room', { room: 'backend' });
+        await expectPromptAt(a, { room: 'room-1', threadId: null }, [null, 'th-1']);
+      });
+
+      it('nothing bound: not relayed, and status has no target', async () => {
+        const a = await machine()();
+        await askPermission(a, 'abcde');
+        expect(a.gateway.sent).toEqual([]);
+        expect(a.logs).toContainEqual(['info', expect.stringContaining('permission request abcde not relayed')]);
+        expect(await status(a)).toMatchObject({ permissionRoom: null, permissionThread: null, pendingPermissions: [] });
+      });
     });
   });
 

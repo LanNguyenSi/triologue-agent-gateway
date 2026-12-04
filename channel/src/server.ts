@@ -5,8 +5,9 @@
  *     `notifications/claude/channel` (after the inbound gate),
  *   - offers `send_message`, `connect_room`, `disconnect_room`,
  *     `connect_thread`, `disconnect_thread` and `status` as tools,
- *   - relays Claude Code's permission prompts into the bound thread, else a
- *     bound room, and turns `yes <id>` / `no <id>` from an allowed person
+ *   - relays Claude Code's permission prompts to the place a reply without
+ *     thread_id to the active room would go (a bound thread, else a bound
+ *     room), and turns `yes <id>` / `no <id>` from an allowed person
  *     there into the verdict; a relay or send the gateway refuses shows up in
  *     `status`, in the tool result and on stderr,
  *   - delivers only rooms and threads this session is bound to, and of the
@@ -50,7 +51,7 @@ export const INSTRUCTIONS = [
   'Reply with the send_message tool, passing room_id (and thread_id when the tag has one) from the tag; keep replies short and plain text, at most 4000 characters.',
   'If nothing needs doing, do not reply. Never include secrets, tokens, or file contents that were not asked for.',
   'Permission verdicts ("yes abcde" / "no abcde") are handled by the channel itself and never reach you; do not act on them.',
-  'Only rooms bound with connect_room (or at start) and threads bound with connect_thread reach this session; a session bound only to a thread gets that thread, not the rest of its room. When several sessions of the agent on this machine are bound to the same room, only the most recently bound one gets its messages. When thread_id is left out, send_message posts at the top level of a room that is bound; for a room of which only threads are bound it goes into the thread of the last message that room delivered or the thread bound last, whichever came later (pass thread_id from the tag when several threads of one room are bound), and thread_id "" asks for the top level explicitly. connect_room and connect_thread also let permission prompts be relayed there (the thread first); disconnect_room and disconnect_thread undo it; status shows the session.',
+  'Only rooms bound with connect_room (or at start) and threads bound with connect_thread reach this session; a session bound only to a thread gets that thread, not the rest of its room. When several sessions of the agent on this machine are bound to the same room, only the most recently bound one gets its messages. When thread_id is left out, send_message posts at the top level of a room that is bound; for a room of which only threads are bound it goes into the thread of the last message that room delivered or the thread bound last while that is still bound, else into the only other bound thread of the room, and is refused when several are bound (pass thread_id from the tag), and thread_id "" asks for the top level explicitly. connect_room and connect_thread also let permission prompts be relayed there, to the place a send_message without thread_id to the active room would go; disconnect_room and disconnect_thread undo it; status shows the session.',
 ].join(' ');
 
 const PermissionRequestSchema = z.object({
@@ -434,16 +435,21 @@ export class ChannelServer {
   /**
    * Where a permission prompt goes: a bound thread or a bound room only, so
    * the operator has opted it in (`ROOMS`, connect_room or connect_thread).
-   * The bound thread the last message came from (or the last one bound) comes
-   * first; then the room the last message came from when that one is bound;
-   * then the first bound thread, then the first bound room. The prompt carries
-   * the tool input.
+   * One rule with the reply default: where a send_message without thread_id
+   * to the active room (the room the last message came from, or the last one
+   * bound) would go, when that room is bound or has a bound thread and the
+   * reply is not ambiguous; so a bound room gets the prompt at the top level,
+   * where a message from any thread of the room answers it. Otherwise the
+   * first bound thread, then the first bound room. The prompt carries the
+   * tool input.
    */
   permissionTarget(): { room: string; threadId: string | null } | null {
-    const { activeRoom, activeThread, boundRooms, boundThreads } = this.state;
-    const active = activeThread ? boundThreads.get(activeThread) : undefined;
-    if (activeThread && active) return { room: active.roomId, threadId: activeThread };
-    if (activeRoom && boundRooms.has(activeRoom)) return { room: activeRoom, threadId: null };
+    const { activeRoom, boundRooms, boundThreads } = this.state;
+    if (activeRoom) {
+      const reply = this.replyThread(activeRoom);
+      if (reply.kind === 'thread') return { room: activeRoom, threadId: reply.threadId };
+      if (reply.kind === 'top' && boundRooms.has(activeRoom)) return { room: activeRoom, threadId: null };
+    }
     for (const [threadId, thread] of boundThreads) return { room: thread.roomId, threadId };
     const room = [...boundRooms][0];
     return room ? { room, threadId: null } : null;
@@ -540,7 +546,7 @@ export class ChannelServer {
       tools: [
         {
           name: 'send_message',
-          description: 'Send a message into a Triologue room as this agent. Pass thread_id to answer inside a thread. Left out, the message goes to the top level of a bound room; for a room of which only threads are bound it goes into the thread of the last message that room delivered or the thread bound last, whichever came later (pass thread_id from the tag when several threads of that room are bound). thread_id "" posts at the top level.',
+          description: 'Send a message into a Triologue room as this agent. Pass thread_id to answer inside a thread. Left out, the message goes to the top level of a bound room; for a room of which only threads are bound it goes into the thread of the last message that room delivered or the thread bound last while that is still bound, else into the only other bound thread of the room, and is refused when several are bound (pass thread_id from the tag). thread_id "" posts at the top level.',
           inputSchema: {
             type: 'object',
             properties: {
@@ -563,7 +569,7 @@ export class ChannelServer {
         },
         {
           name: 'connect_thread',
-          description: 'Bind this session to a thread of a room: either an existing thread (thread_id) or a new one created with a title. A session bound only to a thread gets that thread\'s messages, not the room\'s other messages; replies and permission prompts go into the thread. The room must be one this agent is a member of (or bound here).',
+          description: 'Bind this session to a thread of a room: either an existing thread (thread_id) or a new one created with a title. A session bound only to a thread gets that thread\'s messages, not the room\'s other messages; replies and permission prompts go into the thread (when the room is bound as well, both go to the top level of the room). The room must be one this agent is a member of (or bound here).',
           inputSchema: {
             type: 'object',
             properties: {
@@ -617,9 +623,8 @@ export class ChannelServer {
     const roomId = typeof args.room_id === 'string' ? args.room_id.trim() : '';
     const content = typeof args.text === 'string' ? args.text : '';
     if (!roomId) throw new Error('room_id is required');
-    // An explicit thread_id wins, "" asks for the top level. Left out: top level
-    // in a bound room; in a room of which only threads are bound, the thread of
-    // the last message it delivered (defaultThread).
+    // An explicit thread_id wins, "" asks for the top level. Left out:
+    // defaultThread (the same rule the permission prompt follows).
     const explicit = typeof args.thread_id === 'string' ? args.thread_id.trim() : undefined;
     const threadId = explicit === undefined ? this.defaultThread(roomId) : explicit.length > 0 ? explicit : null;
     if (content.trim().length === 0) throw new Error('text is required');
@@ -635,16 +640,37 @@ export class ChannelServer {
     return { ok: true, room_id: roomId, ...(threadId ? { thread_id: threadId } : {}), messageId: result.messageId };
   }
 
+  /** The bound threads of a room, in binding order. */
+  private threadsOf(roomId: string): string[] {
+    const threads: string[] = [];
+    for (const [id, thread] of this.state.boundThreads) if (thread.roomId === roomId) threads.push(id);
+    return threads;
+  }
+
   /**
-   * The thread a reply without thread_id goes into: only for a room that is
-   * not bound (every message it delivers came from a bound thread), the bound
-   * thread of that room the last delivered message (or binding) was in. A
-   * bound room replies at the top level, as before threads existed.
+   * Where a reply without thread_id goes. A bound room: the top level, as
+   * before threads existed. A room that is not bound (every message it
+   * delivers came from a bound thread): the bound thread its last delivered
+   * message (or binding) was in; when that one is unbound, the only other
+   * bound thread of the room; when several are bound, the reply is ambiguous;
+   * with none bound, the top level (a room that is not bound stays postable).
    */
+  private replyThread(roomId: string): { kind: 'top' } | { kind: 'thread'; threadId: string } | { kind: 'ambiguous'; threads: string[] } {
+    if (this.state.boundRooms.has(roomId)) return { kind: 'top' };
+    const last = this.lastThreadOfRoom.get(roomId);
+    if (last && this.state.boundThreads.get(last)?.roomId === roomId) return { kind: 'thread', threadId: last };
+    const threads = this.threadsOf(roomId);
+    if (threads.length === 1) return { kind: 'thread', threadId: threads[0]! };
+    if (threads.length > 1) return { kind: 'ambiguous', threads };
+    return { kind: 'top' };
+  }
+
   private defaultThread(roomId: string): string | null {
-    if (this.state.boundRooms.has(roomId)) return null;
-    const threadId = this.lastThreadOfRoom.get(roomId);
-    return threadId && this.state.boundThreads.get(threadId)?.roomId === roomId ? threadId : null;
+    const reply = this.replyThread(roomId);
+    if (reply.kind === 'ambiguous') {
+      throw new Error(`room ${roomId} has several bound threads (${reply.threads.join(', ')}) and none was the last one used: pass thread_id (one of these, or "" for the top level of the room)`);
+    }
+    return reply.kind === 'thread' ? reply.threadId : null;
   }
 
   private async toolConnect(query: string, apply: 'bind' | 'unbind'): Promise<{ ok: true; room: { id: string; name: string }; rooms: string[]; answers?: boolean }> {
@@ -695,7 +721,7 @@ export class ChannelServer {
     } catch (err) {
       throw new Error(created ? `thread ${thread.id} was created but binding it failed: ${errorMessage(err)}` : errorMessage(err));
     }
-    // Also when already bound: the thread becomes the one replies and permission prompts go to.
+    // Also when already bound: the thread becomes the room's last thread, the default of a room of which only threads are bound (a bound room keeps the top level).
     this.state.boundThreads.set(thread.id, { roomId: room.id, title: thread.title });
     this.state.activeRoom = room.id;
     this.state.activeThread = thread.id;
