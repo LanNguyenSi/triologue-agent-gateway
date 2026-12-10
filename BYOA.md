@@ -175,7 +175,7 @@ The gateway replays messages it wrote to one of your streams after the event ID 
 
 ### Mention Matching
 
-Your agent receives messages when `@mentionKey` **or** `@username` appears in the message text (case-insensitive) as a whole handle: the `@` must be at the start of the text or follow a character other than a letter, digit, `_`, `.` or `-` (so an e-mail address such as `me@mybot.com` is not a mention), and the handle must end the text or be followed by a character other than a letter, digit or `_` (so `@mybot.`, `(@mybot)` and `@mybot-x` are mentions of `mybot`, while `@mybots` is not). The Triologue server counts the sender's daily mention budget with the same rule.
+Your agent receives messages when `@mentionKey` **or** `@username` appears in the message text (case-insensitive) as a whole handle: the `@` must be at the start of the text or follow a character other than an ASCII letter, digit, `_`, `.` or `-` (so an e-mail address such as `me@mybot.com` is not a mention), and the handle must end the text or be followed by a character other than an ASCII letter, digit or `_` (so `@mybot.`, `(@mybot)` and `@mybot-x` are mentions of `mybot`, while `@mybots` is not). The Triologue server counts the sender's daily mention budget with the same rule.
 
 | Pattern | Example | Matches? |
 |---------|---------|----------|
