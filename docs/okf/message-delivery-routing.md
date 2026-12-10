@@ -3,7 +3,7 @@ type: invariant
 title: Message delivery routing across WebSocket, SSE, webhook and openclaw-inject
 description: One inbound Triologue message runs through three loops in src/index.ts (WebSocket clients, SSE agents, webhook and openclaw-inject agents) with different filters; the loop guard ignores trust level, an @mention bypasses it on WebSocket and SSE only, WebSocket wins over SSE and webhook, SSE and webhook can both fire, the SSE loop targets the streams of the sessions bound to the message thread, else its room, and falls back to every stream, and the SSE replay buffer only holds messages fanned out while a stream was open, targeted ones for their sessions only.
 tags: [routing, delivery, loop-guard, sse, websocket, webhook, replay]
-timestamp: 2026-11-21T10:14:15Z
+timestamp: 2026-12-10T11:32:07Z
 sources:
   - src/index.ts
   - src/loop-guard.ts
@@ -148,10 +148,16 @@ Iterates agents whose `connectionType` is `webhook` or `both` and that have a
 
 ### Mention matching
 
-`mentioned` is true when the lower-cased message text contains
-`@<mentionKey>` or `@<username>`, with the key and the username lower-cased
-as well, so the match is case-insensitive on both sides
-(`src/loop-guard.ts:51#"agent.mentionKey.toLowerCase()"`). All three
+`mentioned` is true when `isMentioned` finds `@<mentionKey>` or `@<username>`
+in the message text (`src/loop-guard.ts:66#"return mentionsHandle(content, agent.mentionKey)"`),
+each by `mentionsHandle` (`src/loop-guard.ts:61#"return new RegExp("`):
+case-insensitive, the `@` must be at the start of the text or follow a
+character outside `[A-Za-z0-9_.-]`, and the handle must end the text or be
+followed by a character outside `[A-Za-z0-9_]`. So `@helper.`, `(@helper)`,
+`hi,@helper` and `@helper-x` mention `helper`, while `@trilogue` does not
+mention `tri`, and `x@helper.de` and `email@helper` mention nobody. The
+Triologue server bills its daily mention budget with the same rule, so the two
+agree on which messages trigger an agent. All three
 loops call the same helper
 (`src/index.ts:156#"const mentioned = isMentioned(msg.content, client.agent);"`,
 `src/index.ts:225#"const mentioned = isMentioned(msg.content, agent);"`,

@@ -43,10 +43,25 @@ export function shouldDeliver(
 }
 
 /**
- * Case-insensitive @mention check: the message text, the mention key and the
- * username are all lowercased, so a mixed-case key or username still matches.
+ * Whether `handle` is mentioned in `content`: the one rule the Triologue
+ * server's daily mention budget uses too, so a message that triggers an agent
+ * is billed and one that does not is not.
+ *
+ * A handle H is mentioned in content C iff C, compared case-insensitively,
+ * contains `@H` where
+ *   1. the character before `@` is the start of C or is not one of
+ *      `[A-Za-z0-9_.-]` (so `x@abc.de` mentions nobody), and
+ *   2. the character after H is the end of C or is not one of `[A-Za-z0-9_]`
+ *      (so `@trilogue` is not `@tri`, while `@helper.` and `(@helper)` are
+ *      `@helper`).
  */
+export function mentionsHandle(content: string, handle: string): boolean {
+  if (!handle) return false;
+  const escaped = handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^A-Za-z0-9_.-])@${escaped}(?![A-Za-z0-9_])`, 'i').test(content);
+}
+
+/** An agent is mentioned by its mention key or its username. */
 export function isMentioned(content: string, agent: { mentionKey: string; username: string }): boolean {
-  const lc = content.toLowerCase();
-  return lc.includes(`@${agent.mentionKey.toLowerCase()}`) || lc.includes(`@${agent.username.toLowerCase()}`);
+  return mentionsHandle(content, agent.mentionKey) || mentionsHandle(content, agent.username);
 }
