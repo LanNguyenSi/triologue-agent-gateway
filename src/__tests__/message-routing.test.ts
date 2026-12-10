@@ -227,6 +227,54 @@ describe('mention matching is case-insensitive on both sides', () => {
   });
 });
 
+// The rule the Triologue server's daily mention budget bills by. The table is
+// byte-identical to the one in the server's socketService test.
+const MENTION_RULE_ROWS: [string, string, string, boolean][] = [
+  ['bare handle', '@helper', 'helper', true],
+  ['upper case', '@HELPER', 'helper', true],
+  ['trailing dot', 'ask @helper.', 'helper', true],
+  ['trailing comma', '@helper, please', 'helper', true],
+  ['in parentheses', '(@helper)', 'helper', true],
+  ['comma before the at sign', 'hi,@helper', 'helper', true],
+  ['hyphen after the handle', '@helper-x', 'helper', true],
+  ['exclamation after the handle', '@helper!', 'helper', true],
+  ['dot after a short handle', '@trio.', 'trio', true],
+  ['hyphen after a short handle', '@trio-x', 'trio', true],
+  ['longer handle with the same start', '@helpers', 'helper', false],
+  ['longer word starting with the handle', '@trilogue', 'tri', false],
+  ['e-mail address ending in a dot part', 'x@helper.de', 'helper', false],
+  ['e-mail address', 'email@helper', 'helper', false],
+  ['no at sign', 'helper', 'helper', false],
+  ['a dot in the handle is literal', '@helperzx', 'helper.x', false],
+  ['empty content', '', 'helper', false],
+];
+
+describe('mention matching follows the shared mention rule', () => {
+  it.each(MENTION_RULE_ROWS)('mention key: %s', async (_label, content, key, dispatched) => {
+    mocks.webhookAgents = [webhookAgent({ mentionKey: key, username: 'unrelateduser' })];
+
+    await handler(message({ senderType: 'human', senderUsername: 'human1', content }));
+
+    expect(mocks.dispatchWebhook).toHaveBeenCalledTimes(dispatched ? 1 : 0);
+  });
+
+  it.each(MENTION_RULE_ROWS)('username: %s', async (_label, content, handle, dispatched) => {
+    mocks.webhookAgents = [webhookAgent({ mentionKey: 'unrelatedkey', username: handle })];
+
+    await handler(message({ senderType: 'human', senderUsername: 'human1', content }));
+
+    expect(mocks.dispatchWebhook).toHaveBeenCalledTimes(dispatched ? 1 : 0);
+  });
+
+  it('an agent with an empty username is not mentioned by a bare at sign', async () => {
+    mocks.webhookAgents = [webhookAgent({ mentionKey: 'unrelatedkey', username: '' })];
+
+    await handler(message({ senderType: 'human', senderUsername: 'human1', content: 'meet @ noon' }));
+
+    expect(mocks.dispatchWebhook).not.toHaveBeenCalled();
+  });
+});
+
 describe('webhook loop-guard window starts only on a delivery', () => {
   it('an unmentioned AI message does not block a following AI @mention', async () => {
     const agent = webhookAgent({ mentionKey: 'winkey', username: 'winuser' });
