@@ -24,7 +24,7 @@ jobs:
         node-version: [22.x, 24.x]
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5.1.0
 
       - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v5
@@ -247,7 +247,7 @@ jobs:
       # bridge/sdk audit steps above.
       - name: Setup Python
         if: matrix.node-version == '22.x'
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v6.3.0
         with:
           python-version: '3.11'
           cache: 'pip'
