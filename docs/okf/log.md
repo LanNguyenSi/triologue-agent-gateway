@@ -2,6 +2,7 @@
 
 <!-- Add new entries at the top, newest first. -->
 
+- 2026-12-15T10:49:04Z, okf-staleness workflow re-synced from the okf-kit 0.29.0 template, so text a pull request controls (file names, messages) reaches the job summary and the annotations only escaped; the pin moved from okf-kit@0.18.0 to okf-kit@0.29.0. Measured on this bundle before the change with `okf-kit check --json --require-anchors docs/okf`: at okf-kit@0.18.0, 0 errors, 0 warnings, 0 notices (exit 0); at okf-kit@0.29.0, 0 errors, 3 warnings, 0 notices (exit 0). Difference by rule: reserved-files-structure warnings 0 -> 3. No error is new.
 - 2026-12-10T11:32:07Z, mention matching is one rule shared with the Triologue server: `isMentioned` in `src/loop-guard.ts` now calls `mentionsHandle` (whole handle, `@` not preceded by `[A-Za-z0-9_.-]`, handle not followed by `[A-Za-z0-9_]`) instead of a substring search. message-delivery-routing.md: the Mention matching section states the rule and cites `mentionsHandle`; every other claim and citation re-read at source and unchanged, the doc is re-stamped.
 - 2026-11-30T17:41:19Z, re-stamped agent-sessions.md after the presence refresh normalisation (refreshConcurrency, stop test); claims re-verified
 - 2026-11-30T13:28:06Z, re-stamp after source changes (claims re-verified in the task reviews)
