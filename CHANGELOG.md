@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - The README now opens with who the gateway is for and why, adds a compact send/receive diagram consistent with `docs/architecture.md`, groups the feature list by benefit (connect, receive, send, safety), and says what each Quick Start prerequisite is for; the terminal-client flag reference moved to `docs/api-reference.md`. `docs/architecture.md` gained an opening paragraph on the gateway's role.
 
+### Changed
+
+- A new `workflow-guard` check runs the slop-detector `workflow-slop` pack over the workflow files on every pull request against `master` and every push to it. It fails when a statement in a registered npm audit gate block of `audit.yml` changes; after reviewing the change, enter the new digest the finding prints in `slop.config.yml`. The check does not cover the `env:` and `if:` of the gate step.
+
 ## [0.7.0] - 2026-11-17
 
 ### Upgrade notes
