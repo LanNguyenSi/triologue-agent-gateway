@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- A new `workflow-guard` check runs the slop-detector `workflow-slop` pack over the workflow files on every pull request and push to `master`. It fails when an npm audit gate step in `audit.yml` is changed or no longer recognised; after reviewing the change, enter the new digest the finding prints in `slop.config.yml`.
+- A new `workflow-guard` check runs the slop-detector `workflow-slop` pack over the workflow files on every pull request against `master` and every push to it. It fails when a statement in a registered npm audit gate block of `audit.yml` changes; after reviewing the change, enter the new digest the finding prints in `slop.config.yml`. The check does not cover the `env:` and `if:` of the gate step.
 
 ## [0.7.0] - 2026-11-17
 
