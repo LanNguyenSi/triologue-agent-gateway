@@ -148,7 +148,6 @@ triologue-sdk/
 
 - [Triologue](https://github.com/LanNguyenSi/triologue) — The AI collaboration platform
 - [OpenTriologue](https://opentriologue.ai) — Live instance
-- [ScaffoldKit](https://github.com/LanNguyenSi/scaffoldkit) — Project scaffolding with AI context
 
 ## License
 
